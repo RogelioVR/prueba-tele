@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Corre Robot</title>
+<style>
+html,body{margin:0;padding:0;background:#111;color:#eee;font-family:sans-serif;text-align:center}
+.off{display:none}
+canvas{display:block;margin:0 auto;width:90%;max-width:1100px;background:#1e1e2e}
+#info{font-size:1.4rem;margin:8px}
+#code{font-size:3rem;letter-spacing:8px;font-weight:bold}
+#qr{display:inline-block;background:#fff;padding:8px;vertical-align:middle;margin:0 16px}
+button{border:0;border-radius:16px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-size:1.6rem;padding:14px}
+#jump{display:block;width:92%;height:45vh;margin:10px auto;background:#4ade80;font-size:3rem}
+#duck{display:block;width:92%;height:20vh;margin:10px auto;background:#60a5fa;font-size:2rem}
+</style></head><body>
+<h3 id="status">Cargando...</h3>
+<div id="screen" class="off">
+  <canvas id="cv" width="800" height="300"></canvas>
+  <div id="info"><span id="qr"></span><span>Código <span id="code"></span></span></div>
+  <button id="sound">Activar sonido (OK)</button>
+</div>
+<div id="pad" class="off">
+  <button id="jump">SALTAR</button>
+  <button id="duck">AGACHAR</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+(function(){
+function $(id){return document.getElementById(id);}
+function say(t){$('status').textContent=t;}
+if(!window.Peer){say('No cargó PeerJS (sin internet o navegador incompatible)');return;}
+var PREFIX='roge-corre-';
+var m=location.hash.match(/^#c=(\d{4})$/);
+window.onhashchange=function(){location.reload();};
+if(m)padMode(m[1]); else screenMode();
+
+function padMode(code){
+  $('pad').className='';
+  say('Conectando...');
+  var peer=new Peer(), conn=null;
+  peer.on('open',function(){
+    conn=peer.connect(PREFIX+code);
+    conn.on('open',function(){say('Conectado. Toca SALTAR para jugar');});
+    conn.on('close',function(){say('Desconectado. Recarga la página');});
+    conn.on('data',function(d){
+      if(d.over!==undefined){say('Perdiste: '+d.over+' puntos. Toca SALTAR');if(navigator.vibrate)navigator.vibrate(200);}
+      if(d.go)say('Jugando');
+    });
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Revisa el código y recarga');});
+  function send(k){if(conn&&conn.open)conn.send({k:k});}
+  function bind(el,down,up){
+    var ev=window.PointerEvent?['pointerdown','pointerup','pointercancel','pointerleave']:['touchstart','touchend','touchcancel'];
+    el.addEventListener(ev[0],function(e){e.preventDefault();send(down);});
+    if(up)for(var i=1;i<ev.length;i++)el.addEventListener(ev[i],function(){send(up);});
+    el.oncontextmenu=function(){return false;};
+  }
+  bind($('jump'),'jump');
+  bind($('duck'),'duck','stand');
+}
+
+function screenMode(){
+  $('screen').className='';
+  var cv=$('cv'), g=cv.getContext('2d');
+  var AC=window.AudioContext||window.webkitAudioContext, ac=null;
+  function enableSound(){
+    if(!AC){$('sound').textContent='Esta tele no soporta sonido web';return;}
+    if(!ac)ac=new AC();
+    if(ac.resume)ac.resume();
+    $('sound').textContent='Sonido activado';
+    beep(660,0.1);
+  }
+  function beep(f,dur,type,slide,delay){
+    if(!ac)return;
+    var t=ac.currentTime+(delay||0), o=ac.createOscillator(), v=ac.createGain();
+    o.type=type||'square';
+    o.frequency.setValueAtTime(f,t);
+    if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+dur);
+    v.gain.setValueAtTime(0.15,t);
+    v.gain.exponentialRampToValueAtTime(0.001,t+dur);
+    o.connect(v);v.connect(ac.destination);
+    o.start(t);o.stop(t+dur);
+  }
+  $('sound').onclick=enableSound;
+  $('sound').focus();
+
+  var GROUND=250, state='wait', y, vy, ducking=false, obs, speed, score, best=0, next, t=0, last=0, conn=null;
+  function reset(){y=0;vy=0;obs=[];speed=330;score=0;next=1.2;}
+  reset();
+  function start(){reset();state='run';if(conn&&conn.open)conn.send({go:1});beep(520,0.08);beep(780,0.12,'square',0,0.09);}
+  function input(k){
+    if(k==='duck'){ducking=true;if(y>0)vy=Math.min(vy,-500);return;}
+    if(k==='stand'){ducking=false;return;}
+    if(k!=='jump')return;
+    if(state!=='run'){if(state==='wait'||t-input.dead>0.6)start();return;}
+    if(y===0){vy=720;beep(300,0.15,'square',700);}
+  }
+  function over(){
+    state='over';input.dead=t;
+    var s=Math.floor(score);if(s>best)best=s;
+    beep(220,0.5,'sawtooth',50);
+    if(conn&&conn.open)conn.send({over:s});
+  }
+  function update(dt){
+    t+=dt;
+    if(state!=='run')return;
+    var before=Math.floor(score/100);
+    score+=dt*10;
+    if(Math.floor(score/100)>before){beep(880,0.08);beep(1320,0.15,'square',0,0.09);}
+    speed=Math.min(700,speed+dt*7);
+    if(y>0||vy>0){vy-=2000*dt;y+=vy*dt;if(y<=0){y=0;vy=0;}}
+    next-=dt;
+    if(next<=0){
+      if(score>40&&Math.random()<0.25)obs.push({x:820,w:46,h:24,alt:36,fly:true});
+      else{var h=35+Math.random()*30;obs.push({x:820,w:20+Math.random()*25,h:h,alt:0});}
+      next=0.9+Math.random()*0.9;
+    }
+    var low=ducking&&y===0, px=80, pw=36, ph=low?30:56;
+    for(var i=obs.length-1;i>=0;i--){
+      var o=obs[i];o.x-=speed*dt;
+      if(px+4<o.x+o.w && px+pw-4>o.x && y+4<o.alt+o.h && y+ph-4>o.alt){over();return;}
+      if(o.x+o.w<0)obs.splice(i,1);
+    }
+  }
+  function rect(c,x,yy,w,h){g.fillStyle=c;g.fillRect(x,yy,w,h);}
+  function robot(){
+    var low=ducking&&y===0, h=low?30:56, top=GROUND-y-h;
+    var step=(state==='run'&&y===0)?Math.floor(t*10)%2:0;
+    rect('#4ade80',80,top+6,36,h-18);
+    rect('#111',100,top+12,10,8);
+    rect('#facc15',96,top,4,6);
+    rect('#94a3b8',84,top+h-12,10,step?7:12);
+    rect('#94a3b8',102,top+h-12,10,step?12:7);
+  }
+  function draw(){
+    rect('#1e1e2e',0,0,800,300);
+    for(var s=0;s<12;s++)rect('#64748b',(s*137-(t*20)%800+800)%800,30+(s*53)%100,3,3);
+    rect('#e2e8f0',0,GROUND,800,3);
+    var off=state==='run'?(t*speed)%80:0;
+    for(var i=0;i<11;i++)rect('#475569',i*80-off,GROUND+14,30,3);
+    for(var j=0;j<obs.length;j++){
+      var o=obs[j], top=GROUND-o.alt-o.h;
+      if(o.fly){rect('#f472b6',o.x,top+8,o.w,o.h-8);rect('#e2e8f0',o.x+6,top+(Math.floor(t*12)%2?0:4),o.w-12,4);}
+      else{rect('#fb923c',o.x,top,o.w,o.h);rect('#7c2d12',o.x,top+10,o.w,5);}
+    }
+    robot();
+    g.fillStyle='#fff';g.font='bold 22px sans-serif';g.textAlign='right';
+    g.fillText('Puntos '+Math.floor(score)+'   Récord '+best,785,30);
+    g.textAlign='center';
+    if(state==='wait')g.fillText(conn?'Toca SALTAR en el celular':'Escanea el QR con tu celular',400,130);
+    if(state==='over')g.fillText('CHOCASTE. Toca SALTAR para reintentar',400,130);
+  }
+  var raf=window.requestAnimationFrame||function(f){setTimeout(function(){f(new Date().getTime());},16);};
+  function loop(now){
+    var dt=last?Math.min(0.05,(now-last)/1000):0;last=now;
+    update(dt);draw();raf(loop);
+  }
+  raf(loop);
+
+  document.addEventListener('keydown',function(e){
+    if(e.keyCode===38||e.keyCode===32){e.preventDefault();input('jump');}
+    if(e.keyCode===40){e.preventDefault();input('duck');}
+  });
+  document.addEventListener('keyup',function(e){if(e.keyCode===40)input('stand');});
+
+  var code=String(Math.floor(1000+Math.random()*9000));
+  var peer=new Peer(PREFIX+code);
+  peer.on('open',function(){
+    var url=location.href.split('#')[0]+'#c='+code;
+    $('code').textContent=code;
+    if(window.QRCode)new QRCode($('qr'),{text:url,width:120,height:120});
+    else $('qr').className='off';
+    say(window.QRCode?'Esperando celular':'En el celular abre: '+url);
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Recarga la página.');});
+  peer.on('connection',function(c){
+    if(conn&&conn.open)conn.close();
+    conn=c;
+    c.on('open',function(){say('Celular conectado');});
+    c.on('close',function(){if(conn!==c)return;conn=null;ducking=false;say('Celular desconectado');});
+    c.on('data',function(d){if(conn===c)input(d.k);});
+  });
+}
+})();
+</script></body></html>
