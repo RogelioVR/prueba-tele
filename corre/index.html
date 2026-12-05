@@ -10,6 +10,7 @@ canvas{display:block;margin:0 auto;width:90%;max-width:1100px;background:#1e1e2e
 #code{font-size:3rem;letter-spacing:8px;font-weight:bold}
 #qr{display:inline-block;background:#fff;padding:8px;vertical-align:middle;margin:0 16px}
 button{border:0;border-radius:16px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-size:1.6rem;padding:14px}
+#net{font-size:1.2rem;margin:6px}
 #jump{display:block;width:92%;height:45vh;margin:10px auto;background:#4ade80;font-size:3rem}
 #duck{display:block;width:92%;height:20vh;margin:10px auto;background:#60a5fa;font-size:2rem}
 </style></head><body>
@@ -20,6 +21,7 @@ button{border:0;border-radius:16px;touch-action:none;-webkit-user-select:none;us
   <button id="sound">Activar sonido (OK)</button>
 </div>
 <div id="pad" class="off">
+  <h2 id="net">-- ms</h2>
   <button id="jump">SALTAR</button>
   <button id="duck">AGACHAR</button>
 </div>
@@ -38,12 +40,28 @@ if(m)padMode(m[1]); else screenMode();
 function padMode(code){
   $('pad').className='';
   say('Conectando...');
-  var peer=new Peer(), conn=null;
+  var peer=new Peer(), conn=null, route='';
+  setInterval(function(){
+    if(!conn||!conn.open)return;
+    conn.send({p:performance.now()});
+    var pc=conn.peerConnection;
+    if(!pc||!pc.getStats)return;
+    var r=pc.getStats();
+    if(r&&r.then)r.then(function(st){
+      st.forEach(function(x){
+        if(x.type!=='candidate-pair'||x.state!=='succeeded'||!x.nominated)return;
+        var l=st.get(x.localCandidateId), q=st.get(x.remoteCandidateId);
+        if(l&&q)route=(l.candidateType==='relay'||q.candidateType==='relay')?'Por relevo':'Directo';
+        if(l&&q)route+=' ['+l.candidateType+' / '+q.candidateType+']';
+      });
+    },function(){});
+  },1000);
   peer.on('open',function(){
     conn=peer.connect(PREFIX+code);
     conn.on('open',function(){say('Conectado. Toca SALTAR para jugar');});
     conn.on('close',function(){say('Desconectado. Recarga la página');});
     conn.on('data',function(d){
+      if(d.p!==undefined){$('net').textContent=Math.round(performance.now()-d.p)+' ms'+(route?' · '+route:'');return;}
       if(d.over!==undefined){say('Perdiste: '+d.over+' puntos. Toca SALTAR');if(navigator.vibrate)navigator.vibrate(200);}
       if(d.go)say('Jugando');
     });
@@ -195,7 +213,7 @@ function screenMode(){
     conn=c;
     c.on('open',function(){say('Celular conectado');});
     c.on('close',function(){if(conn!==c)return;conn=null;ducking=false;say('Celular desconectado');});
-    c.on('data',function(d){if(conn===c)input(d.k);});
+    c.on('data',function(d){if(conn!==c)return;if(d.p!==undefined)c.send({p:d.p});else input(d.k);});
   });
 }
 })();
