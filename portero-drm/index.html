@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portero DRM</title>
+<style>
+html,body{margin:0;padding:0;background:#111;color:#eee;font-family:sans-serif;text-align:center}
+.off{display:none}
+#screen{max-width:1100px;margin:0 auto;padding:0 12px}
+#meta{font-size:1.3rem;color:#94a3b8}
+#msg{font-size:1.8rem;margin:8px;min-height:1.3em;color:#facc15}
+#rules,#card{display:inline-block;vertical-align:top;text-align:left;margin:6px;padding:12px 18px;border-radius:14px;background:#1e293b;font-size:1.3rem}
+#rules{width:38%}#card{width:44%}
+#card.ok{background:#14532d}#card.bad{background:#7f1d1d}
+.row{padding:3px 0;border-bottom:1px solid #334155}
+.row b{float:right}
+#join{margin:8px}
+#code{font-size:2.5rem;letter-spacing:8px;font-weight:bold}
+#qr{display:inline-block;background:#fff;padding:8px;vertical-align:middle;margin-right:16px}
+button{border:0;border-radius:16px;font-size:1.4rem;padding:12px;touch-action:manipulation}
+#pad button{display:block;width:92%;margin:10px auto;height:24vh;font-size:2.4rem}
+#yes{background:#4ade80}#no{background:#f87171}#pad #go{height:14vh;background:#60a5fa}
+#pad button.off{display:none}
+#info{font-size:1.2rem;margin:8px}
+</style></head><body>
+<h3 id="status">Cargando...</h3>
+<div id="screen" class="off">
+  <div id="meta"></div>
+  <div id="msg">Escanea el QR con tu celular</div>
+  <div id="rules" class="off"></div>
+  <div id="card" class="off"></div>
+  <div id="join"><span id="qr"></span><span>Código <span id="code"></span></span></div>
+  <button id="sound">Activar sonido (OK)</button>
+</div>
+<div id="pad" class="off">
+  <div id="info"></div>
+  <button id="yes" class="off">PERMITIR</button>
+  <button id="no" class="off">DENEGAR</button>
+  <button id="go" class="off"></button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+(function(){
+function $(id){return document.getElementById(id);}
+function say(t){$('status').textContent=t;}
+if(!window.Peer){say('No cargó PeerJS (sin internet o navegador incompatible)');return;}
+var PREFIX='roge-portero-';
+var m=location.hash.match(/^#c=(\d{4})$/);
+window.onhashchange=function(){location.reload();};
+if(m)padMode(m[1]); else screenMode();
+
+function padMode(code){
+  $('pad').className='';
+  say('Conectando...');
+  var peer=new Peer(), conn=null, cur={};
+  peer.on('open',function(){
+    conn=peer.connect(PREFIX+code);
+    conn.on('open',function(){say('Conectado');});
+    conn.on('close',function(){say('Desconectado. Recarga la página');});
+    conn.on('data',function(s){
+      cur=s;
+      say(s.meta);
+      $('info').textContent=s.msg;
+      $('yes').className=$('no').className=s.phase==='ask'?'':'off';
+      var label=s.phase==='start'?'Comenzar':s.phase==='rules'?'Entendido':s.phase==='end'?'Jugar de nuevo':'';
+      $('go').textContent=label;
+      $('go').className=label?'':'off';
+    });
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Revisa el código y recarga');});
+  function send(msg){if(conn&&conn.open)conn.send(msg);}
+  $('yes').onclick=function(){send({a:true,n:cur.n});};
+  $('no').onclick=function(){send({a:false,n:cur.n});};
+  $('go').onclick=function(){send({go:cur.phase,n:cur.n});};
+}
+
+function screenMode(){
+  $('screen').className='';
+  function wav(notes){
+    var R=22050, d=[], i, j, ph=0;
+    for(i=0;i<notes.length;i++){
+      var n=notes[i], len=Math.floor(R*n[2]);
+      for(j=0;j<len;j++){
+        var k=j/len, f=n[0]*Math.pow(n[1]/n[0],k);
+        ph+=f/R;
+        d.push(Math.round(128+((ph%1)<0.5?60:-60)*(1-k*0.8)));
+      }
+    }
+    function num(v,b){var r='';for(var i=0;i<b;i++)r+=String.fromCharCode((v>>(8*i))&255);return r;}
+    var body='';for(i=0;i<d.length;i++)body+=String.fromCharCode(d[i]);
+    return 'data:audio/wav;base64,'+btoa('RIFF'+num(36+d.length,4)+'WAVEfmt '+num(16,4)+num(1,2)+num(1,2)+num(R,4)+num(R,4)+num(1,2)+num(8,2)+'data'+num(d.length,4)+body);
+  }
+  var SFX={good:[[660,660,0.1],[990,990,0.2]],bad:[[220,80,0.4]],start:[[520,520,0.08],[780,780,0.12]]}, snd={};
+  for(var name in SFX)snd[name]=new Audio(wav(SFX[name]));
+  function play(name){
+    try{
+      snd[name].currentTime=0;
+      var p=snd[name].play();
+      if(p&&p.then)p.then(function(){$('sound').textContent='Sonido activado';},function(){$('sound').textContent='Sin sonido. Presiona OK aquí';});
+    }catch(e){}
+  }
+  $('sound').onclick=function(){
+    ['good','bad'].forEach(function(n){
+      var a=snd[n];a.muted=true;
+      function back(){a.pause();a.currentTime=0;a.muted=false;}
+      var p=a.play();if(p&&p.then)p.then(back,back);else back();
+    });
+    play('start');
+  };
+  $('sound').focus();
+
+  var TOTAL=15, LIMITS={'Básico':1,'Estándar':2,'Premium':4};
+  var conn=null, phase='start', n=0, score=0, lives=3, hits=0, req=null, left=0, msg='', timer=null;
+  function rnd(k){return Math.floor(Math.random()*k);}
+  function pick(a){return a[rnd(a.length)];}
+  function level(){return n<5?1:n<10?2:3;}
+  function rules(){
+    var r=['El pago debe estar al día','Pantallas: Básico 1, Estándar 2, Premium 4'];
+    if(level()>=2)r.push('4K solo para Premium','Solo se puede ver desde Chile');
+    if(level()>=3)r.push('Nada de equipos rooteados');
+    return r;
+  }
+  function makeRequest(){
+    var plan=pick(['Básico','Estándar','Premium']);
+    var r={user:'Usuario '+(100+rnd(900)),device:pick(['Smart TV','Celular','TV stick','Notebook','Decodificador']),
+      plan:plan,pay:'Al día',active:rnd(LIMITS[plan]),quality:plan==='Premium'?pick(['HD','4K']):'HD',country:'Chile',system:'Original',reason:''};
+    if(Math.random()<0.5){
+      var bad=['pay','screens'];
+      if(level()>=2)bad.push('quality','country');
+      if(level()>=3)bad.push('system','system');
+      var b=pick(bad);
+      if(b==='pay'){r.pay='Vencido';r.reason='Pago vencido';}
+      if(b==='screens'){r.active=LIMITS[r.plan];r.reason='Ya usa todas sus pantallas';}
+      if(b==='quality'){r.plan=pick(['Básico','Estándar']);r.active=0;r.quality='4K';r.reason='4K sin plan Premium';}
+      if(b==='country'){r.country=pick(['Perú','Argentina','España']);r.reason='Fuera de Chile';}
+      if(b==='system'){r.system='Rooteado';r.reason='Equipo rooteado';}
+    }
+    return r;
+  }
+  function row(k,v){return '<div class="row">'+k+' <b>'+v+'</b></div>';}
+  function show(){
+    var meta=(phase==='start')?'Portero DRM':'Solicitud '+(n+1)+' de '+TOTAL+' · Puntos '+score+' · Vidas '+lives;
+    var text=msg;
+    if(phase==='start')text=conn?'Toca Comenzar en tu celular':'Escanea el QR con tu celular';
+    if(phase==='rules')text=n===0?'Lee las reglas y toca Entendido':'¡Reglas nuevas! Léelas y toca Entendido';
+    if(phase==='ask')text='¿Le das la licencia? '+Math.ceil(left)+' s';
+    if(phase==='end')text=(lives>0?'Turno terminado. ':'Te quedaste sin vidas. ')+'Aciertos: '+hits+' · Puntos: '+score;
+    $('meta').textContent=meta;$('msg').textContent=text;
+    var showRules=phase==='rules'||phase==='ask'||phase==='result';
+    $('rules').className=showRules?'':'off';
+    $('rules').innerHTML=showRules?'<b>Reglas</b>'+rules().map(function(r){return '<div class="row">'+r+'</div>';}).join(''):'';
+    var showCard=phase==='ask'||phase==='result';
+    $('card').className=showCard?(phase==='result'?(req.reason?'bad':'ok'):''):'off';
+    $('card').innerHTML=showCard?'<b>'+req.user+'</b>'+row('Equipo',req.device)+row('Plan',req.plan)+row('Pago',req.pay)+
+      row('Pantallas ya en uso',req.active)+row('Calidad pedida',req.quality)+row('País',req.country)+row('Sistema',req.system):'';
+    $('join').className=(conn&&phase!=='start')?'off':'';
+    if(conn&&conn.open)conn.send({phase:phase,n:n,meta:meta,msg:phase==='ask'?'Mira la tele y decide':text});
+  }
+  function ask(){req=makeRequest();left=level()===1?20:level()===2?16:13;phase='ask';show();}
+  function answer(allow){
+    var correct=allow!==null&&allow===!req.reason;
+    var truth=req.reason?'Había que denegar: '+req.reason:'Cumplía todo: había que permitir';
+    if(correct){hits++;score+=100+Math.ceil(left)*5;msg='¡Bien! '+truth;play('good');}
+    else{lives--;msg=(allow===null?'Se acabó el tiempo. ':'Mal. ')+truth;play('bad');}
+    phase='result';show();
+    timer=setTimeout(advance,3500);
+  }
+  function advance(){
+    if(lives<=0||n+1>=TOTAL){phase='end';show();return;}
+    n++;
+    if(n===5||n===10){phase='rules';show();}else ask();
+  }
+  function onData(d){
+    if(d.n!==n)return;
+    if(d.a!==undefined){if(phase==='ask')answer(!!d.a);return;}
+    if(d.go!==phase)return;
+    if(phase==='start'||phase==='end'){clearTimeout(timer);n=0;score=0;lives=3;hits=0;phase='rules';play('start');show();}
+    else if(phase==='rules')ask();
+  }
+  setInterval(function(){
+    if(phase!=='ask'||!conn)return;
+    left-=0.25;
+    if(left<=0){left=0;answer(null);}
+    else $('msg').textContent='¿Le das la licencia? '+Math.ceil(left)+' s';
+  },250);
+
+  var code=String(Math.floor(1000+Math.random()*9000));
+  var peer=new Peer(PREFIX+code);
+  peer.on('open',function(){
+    var url=location.href.split('#')[0]+'#c='+code;
+    $('code').textContent=code;
+    if(window.QRCode)new QRCode($('qr'),{text:url,width:110,height:110});
+    else $('qr').className='off';
+    say(window.QRCode?'Esperando celular':'En el celular abre: '+url);
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Recarga la página.');});
+  peer.on('connection',function(c){
+    if(conn&&conn.open)conn.close();
+    conn=c;
+    c.on('open',function(){say('Celular conectado');show();});
+    c.on('close',function(){if(conn!==c)return;conn=null;say('Celular desconectado');show();});
+    c.on('data',function(d){if(conn===c)onData(d);});
+  });
+}
+})();
+</script></body></html>
