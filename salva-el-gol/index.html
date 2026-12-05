@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Salva el gol</title>
+<style>
+html,body{margin:0;padding:0;background:#111;color:#eee;font-family:sans-serif;text-align:center}
+.off{display:none}
+canvas{display:block;margin:0 auto;width:74%;max-width:1000px}
+#join{margin:8px}
+#code{font-size:2.5rem;letter-spacing:8px;font-weight:bold}
+#qr{display:inline-block;background:#fff;padding:8px;vertical-align:middle;margin-right:16px}
+button{border:0;border-radius:16px;font-size:1.8rem;padding:14px;touch-action:manipulation}
+#pad button{display:block;width:92%;height:17vh;margin:10px auto}
+#info{font-size:1.3rem;margin:8px}
+#hi{background:#4ade80}#mid{background:#facc15}#low{background:#fb923c}#go{background:#60a5fa}
+</style></head><body>
+<h3 id="status">Cargando...</h3>
+<div id="screen" class="off">
+  <canvas id="cv" width="800" height="400"></canvas>
+  <div id="join"><span id="qr"></span><span>Código <span id="code"></span></span></div>
+  <button id="sound">Activar sonido (OK)</button>
+</div>
+<div id="pad" class="off">
+  <div id="info">Elige la calidad según tu red</div>
+  <button id="hi">ALTA · 6 Mbps</button>
+  <button id="mid">MEDIA · 3 Mbps</button>
+  <button id="low">BAJA · 1 Mbps</button>
+  <button id="go">Comenzar</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+(function(){
+function $(id){return document.getElementById(id);}
+function say(t){$('status').textContent=t;}
+if(!window.Peer){say('No cargó PeerJS (sin internet o navegador incompatible)');return;}
+var PREFIX='roge-gol-';
+var m=location.hash.match(/^#c=(\d{4})$/);
+window.onhashchange=function(){location.reload();};
+if(m)padMode(m[1]); else screenMode();
+
+function padMode(code){
+  $('pad').className='';
+  say('Conectando...');
+  var peer=new Peer(), conn=null;
+  peer.on('open',function(){
+    conn=peer.connect(PREFIX+code);
+    conn.on('open',function(){say('Conectado');});
+    conn.on('close',function(){say('Desconectado. Recarga la página');});
+    conn.on('data',function(d){
+      $('info').textContent='Red '+d.net+' Mbps · Búfer '+d.buf+' s · Puntos '+d.score;
+      say(d.msg);
+      $('go').textContent=d.run?'Jugando...':'Comenzar';
+      $('go').disabled=d.run;
+    });
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Revisa el código y recarga');});
+  function send(k){if(conn&&conn.open)conn.send({k:k});}
+  ['hi','mid','low','go'].forEach(function(id){$(id).onclick=function(){send(id);};});
+}
+
+function screenMode(){
+  $('screen').className='';
+  function wav(notes){
+    var R=22050, d=[], i, j, ph=0;
+    for(i=0;i<notes.length;i++){
+      var n=notes[i], len=Math.floor(R*n[2]);
+      for(j=0;j<len;j++){
+        var k=j/len, f=n[0]*Math.pow(n[1]/n[0],k);
+        ph+=f/R;
+        d.push(Math.round(128+((ph%1)<0.5?60:-60)*(1-k*0.8)));
+      }
+    }
+    function num(v,b){var r='';for(var i=0;i<b;i++)r+=String.fromCharCode((v>>(8*i))&255);return r;}
+    var body='';for(i=0;i<d.length;i++)body+=String.fromCharCode(d[i]);
+    return 'data:audio/wav;base64,'+btoa('RIFF'+num(36+d.length,4)+'WAVEfmt '+num(16,4)+num(1,2)+num(1,2)+num(R,4)+num(R,4)+num(1,2)+num(8,2)+'data'+num(d.length,4)+body);
+  }
+  var SFX={goal:[[520,520,0.1],[660,660,0.1],[880,880,0.35]],stall:[[200,90,0.35]],start:[[520,520,0.08],[780,780,0.12]]}, snd={};
+  for(var name in SFX)snd[name]=new Audio(wav(SFX[name]));
+  function play(name){
+    try{
+      snd[name].currentTime=0;
+      var p=snd[name].play();
+      if(p&&p.then)p.then(function(){$('sound').textContent='Sonido activado';},function(){$('sound').textContent='Sin sonido. Presiona OK aquí';});
+    }catch(e){}
+  }
+  $('sound').onclick=function(){
+    ['goal','stall'].forEach(function(n){
+      var a=snd[n];a.muted=true;
+      function back(){a.pause();a.currentTime=0;a.muted=false;}
+      var p=a.play();if(p&&p.then)p.then(back,back);else back();
+    });
+    play('start');
+  };
+  $('sound').focus();
+
+  var Q={hi:{rate:6,pts:4,w:800,name:'ALTA'},mid:{rate:3,pts:2,w:200,name:'MEDIA'},low:{rate:1,pts:1,w:80,name:'BAJA'}};
+  var DUR=90, q='mid', net=5, buf=5, score=0, time=0, run=false, ended=false, stalled=false, stalls=0, seen=0, goals=0;
+  var netT=0, goalT=12, flash=0, flashText='', video=0, sendT=0, conn=null;
+  var cv=$('cv'), g=cv.getContext('2d');
+  var off=document.createElement('canvas'), o=off.getContext('2d');
+
+  function start(){
+    q='mid';net=5;buf=5;score=0;time=0;stalls=0;seen=0;goals=0;netT=4;goalT=10;flash=0;stalled=false;ended=false;run=true;
+    play('start');
+  }
+  function announce(t){flashText=t;flash=2.5;}
+  function update(dt){
+    flash=Math.max(0,flash-dt);
+    if(!run)return;
+    time+=dt;netT-=dt;goalT-=dt;
+    if(netT<=0){var nets=[0.8,1.5,2.5,4,5,7,8,9];net=nets[Math.floor(Math.random()*nets.length)];netT=4+Math.random()*3;}
+    buf=Math.min(10,buf+dt*net/Q[q].rate);
+    if(stalled&&buf>=2)stalled=false;
+    if(!stalled){
+      buf-=dt;video+=dt;score+=dt*Q[q].pts;
+      if(buf<=0){buf=0;stalled=true;stalls++;play('stall');}
+    }
+    if(goalT<=0){
+      goals++;goalT=12+Math.random()*8;
+      if(stalled){announce('Hubo gol... te lo gritó el vecino');}
+      else{seen++;score+=Q[q].pts*10;announce('¡GOOOL! +'+(Q[q].pts*10));play('goal');}
+    }
+    if(time>=DUR){run=false;ended=true;}
+  }
+  function pitch(){
+    var w=Q[q].w, h=w*0.35;
+    off.width=w;off.height=h;
+    var k=w/800;
+    o.setTransform(k,0,0,k,0,0);
+    for(var i=0;i<8;i++){o.fillStyle=i%2?'#15803d':'#16a34a';o.fillRect(i*100,0,100,280);}
+    o.strokeStyle='#fff';o.lineWidth=5;
+    o.strokeRect(20,20,760,240);
+    o.beginPath();o.moveTo(400,20);o.lineTo(400,260);o.stroke();
+    o.beginPath();o.arc(400,140,50,0,7);o.stroke();
+    o.strokeRect(20,80,90,120);o.strokeRect(690,80,90,120);
+    for(var p=0;p<10;p++){
+      o.fillStyle=p<5?'#ef4444':'#f8fafc';
+      o.beginPath();o.arc(80+p*70+Math.sin(video*1.3+p)*35,70+(p*47)%150+Math.cos(video+p*2)*25,12,0,7);o.fill();
+    }
+    o.fillStyle='#facc15';o.beginPath();o.arc(400+Math.sin(video*0.9)*340,140+Math.sin(video*2.3)*90,9,0,7);o.fill();
+    g.imageSmoothingEnabled=false;
+    g.drawImage(off,0,0,w,h,0,0,800,280);
+  }
+  function text(t,x,y,size,color,align){g.fillStyle=color||'#fff';g.font='bold '+size+'px sans-serif';g.textAlign=align||'center';g.fillText(t,x,y);}
+  function bar(label,value,max,y,color){
+    text(label,20,y+17,18,'#fff','left');
+    g.fillStyle='#334155';g.fillRect(250,y,530,22);
+    g.fillStyle=color;g.fillRect(250,y,530*Math.min(1,value/max),22);
+  }
+  function draw(){
+    g.fillStyle='#0f172a';g.fillRect(0,0,800,400);
+    pitch();
+    if(run&&stalled){
+      g.fillStyle='rgba(0,0,0,0.6)';g.fillRect(0,0,800,280);
+      g.strokeStyle='#fff';g.lineWidth=8;g.beginPath();g.arc(400,120,34,time*6,time*6+4.5);g.stroke();
+      text('Cargando...',400,200,28);
+    }
+    if(flash>0){g.fillStyle='rgba(0,0,0,0.75)';g.fillRect(100,110,600,60);text(flashText,400,150,30,'#facc15');}
+    if(!run){
+      g.fillStyle='rgba(0,0,0,0.8)';g.fillRect(0,0,800,280);
+      if(ended){
+        text('Final: '+Math.floor(score)+' puntos',400,110,40,'#facc15');
+        text('Viste '+seen+' de '+goals+' goles · Cortes: '+stalls,400,165,26);
+        text('Toca Comenzar para jugar otra vez',400,215,20);
+      }else{
+        text('SALVA EL GOL',400,90,44,'#facc15');
+        text('Más calidad da más puntos, pero gasta más red',400,145,22);
+        text('Si el búfer llega a cero, el video se corta',400,180,22);
+        text(conn?'Toca Comenzar en tu celular':'Escanea el QR con tu celular',400,225,22);
+      }
+    }
+    bar('Tu red: '+net+' Mbps',net,10,295,'#60a5fa');
+    bar('Video '+Q[q].name+': '+Q[q].rate+' Mbps',Q[q].rate,10,325,net>=Q[q].rate?'#4ade80':'#f87171');
+    bar('Búfer: '+buf.toFixed(1)+' s',buf,10,355,buf<2?'#f87171':'#4ade80');
+    text('Puntos '+Math.floor(score)+'   Tiempo '+Math.max(0,Math.ceil(DUR-time))+' s',400,396,17);
+  }
+  function report(){
+    if(conn&&conn.open)conn.send({net:net,buf:buf.toFixed(1),score:Math.floor(score),run:run,
+      msg:run?(stalled?'¡Se cortó! Cargando...':'Calidad '+Q[q].name):ended?'Final: '+Math.floor(score)+' puntos':'Toca Comenzar'});
+  }
+  var raf=window.requestAnimationFrame||function(f){setTimeout(function(){f(new Date().getTime());},16);};
+  var last=0;
+  function loop(now){
+    var dt=last?Math.min(0.05,(now-last)/1000):0;last=now;
+    update(dt);draw();
+    $('join').className=run?'off':'';
+    raf(loop);
+  }
+  raf(loop);
+  setInterval(report,250);
+
+  var code=String(Math.floor(1000+Math.random()*9000));
+  var peer=new Peer(PREFIX+code);
+  peer.on('open',function(){
+    var url=location.href.split('#')[0]+'#c='+code;
+    $('code').textContent=code;
+    if(window.QRCode)new QRCode($('qr'),{text:url,width:110,height:110});
+    else $('qr').className='off';
+    say(window.QRCode?'Esperando celular':'En el celular abre: '+url);
+  });
+  peer.on('error',function(e){say('Error: '+e.type+'. Recarga la página.');});
+  peer.on('connection',function(c){
+    if(conn&&conn.open)conn.close();
+    conn=c;
+    c.on('open',function(){say('Celular conectado');report();});
+    c.on('close',function(){if(conn!==c)return;conn=null;say('Celular desconectado');});
+    c.on('data',function(d){
+      if(conn!==c)return;
+      if(d.k==='go'){if(!run)start();}
+      else if(Q.hasOwnProperty(d.k))q=d.k;
+      report();
+    });
+  });
+}
+})();
+</script></body></html>
