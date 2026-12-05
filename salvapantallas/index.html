@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba salvapantallas</title>
+<style>
+body{margin:0;background:#111;color:#eee;font-family:sans-serif;text-align:center;padding:16px}
+button{display:block;margin:14px auto;padding:18px 28px;border:4px solid #334155;border-radius:14px;background:#1e293b;color:#eee;font-size:1.6rem}
+button:focus{border-color:#facc15;outline:none}
+video{display:block;margin:10px auto;width:640px;max-width:100%;background:#000}
+video:fullscreen{width:100%;height:100%;margin:0}
+video:-webkit-full-screen{width:100%;height:100%;margin:0}
+canvas{position:absolute;left:-9999px}
+</style></head><body>
+<h2 id="status">Elige una prueba y no toques el control</h2>
+<button id="a">Prueba A: video normal</button>
+<button id="b">Prueba B: juego convertido en video</button>
+<video id="v" loop playsinline></video>
+<canvas id="c" width="1280" height="720"></canvas>
+<script>
+(function(){
+function $(id){return document.getElementById(id);}
+var v=$('v'), c=$('c'), g=c.getContext('2d'), timer=null, t0=0;
+function say(t){$('status').textContent=t;}
+function full(){
+  var f=v.requestFullscreen||v.webkitRequestFullscreen;
+  if(!f){say('Esta tele no permite pantalla completa');return;}
+  var p=f.call(v);if(p&&p.then)p.then(null,function(e){say('Pantalla completa rechazada: '+e.name);});
+}
+function play(){var p=v.play();if(p&&p.then)p.then(null,function(e){say('No se pudo reproducir: '+e.name);});}
+function stop(){clearInterval(timer);v.pause();v.removeAttribute('src');v.srcObject=null;v.load();}
+function draw(){
+  var s=Math.floor((Date.now()-t0)/1000);
+  g.fillStyle='#0f172a';g.fillRect(0,0,1280,720);
+  g.fillStyle='#4ade80';g.fillRect((s*37+(Date.now()%1000)/27)%1180,520,100,100);
+  g.fillStyle='#fff';g.font='bold 90px sans-serif';g.textAlign='center';
+  g.fillText('Prueba B  '+Math.floor(s/60)+':'+('0'+s%60).slice(-2),640,300);
+}
+$('a').onclick=function(){stop();say('Prueba A en curso');v.muted=false;v.src='prueba.mp4';play();full();};
+$('b').onclick=function(){
+  stop();
+  if(!c.captureStream){say('Prueba B no soportada en esta tele');return;}
+  say('Prueba B en curso');t0=Date.now();draw();timer=setInterval(draw,33);
+  v.srcObject=c.captureStream(30);v.muted=true;play();full();
+};
+var bs=[$('a'),$('b')];bs[0].focus();
+document.addEventListener('keydown',function(e){
+  if(e.keyCode===38){e.preventDefault();bs[0].focus();}
+  if(e.keyCode===40){e.preventDefault();bs[1].focus();}
+});
+})();
+</script></body></html>
