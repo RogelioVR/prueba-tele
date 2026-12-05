@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba celular a tele</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#111;color:#eee;text-align:center;padding:16px}
+button{font-size:2rem;margin:6px;padding:18px 28px;border:0;border-radius:12px;touch-action:manipulation}
+#code{font-size:4rem;letter-spacing:8px}
+#area{position:relative;width:600px;max-width:100%;height:300px;margin:12px auto;border:2px solid #555;overflow:hidden}
+#box{position:absolute;left:0;top:0;width:50px;height:50px;background:#4ade80}
+input{font-size:2rem;width:6em;text-align:center}
+.off{display:none}
+</style></head><body>
+<h2 id="status">Cargando...</h2>
+<div id="screen" class="off"><div id="code"></div><p id="url"></p><div id="area"><div id="box"></div></div></div>
+<div id="pad" class="off">
+  <p><input id="in" inputmode="numeric" maxlength="4" placeholder="Código"> <button id="join">Unir</button></p>
+  <div><button data-d="up">▲</button></div>
+  <div><button data-d="left">◀</button><button data-d="down">▼</button><button data-d="right">▶</button></div>
+  <h1 id="rtt">-- ms</h1><p id="path"></p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(function(){
+  function $(id){return document.getElementById(id);}
+  function say(t){$('status').textContent=t;}
+  if(!window.Peer){say('No cargó PeerJS (sin internet o navegador incompatible)');return;}
+  var PREFIX='roge-demo-';
+  var m=location.hash.match(/^#c=?(\d{4})?$/);
+  if(!m){ screenMode(); } else { padMode(m[1]); }
+
+  function screenMode(){
+    $('screen').className='';
+    var code=String(Math.floor(1000+Math.random()*9000));
+    var peer=new Peer(PREFIX+code), x=0, y=0;
+    peer.on('open',function(){
+      $('code').textContent=code;
+      $('url').textContent='En el celular abre: '+location.href.split('#')[0]+'#c='+code;
+      say('Esperando celular');
+    });
+    peer.on('error',function(e){say('Error: '+e.type+'. Recarga la página.');});
+    peer.on('connection',function(c){
+      c.on('open',function(){say('Celular conectado');});
+      c.on('close',function(){say('Celular desconectado');});
+      c.on('data',function(d){
+        var a=$('area'), s=25;
+        if(d.dir==='left')x-=s; if(d.dir==='right')x+=s;
+        if(d.dir==='up')y-=s; if(d.dir==='down')y+=s;
+        x=Math.max(0,Math.min(x,a.clientWidth-50));
+        y=Math.max(0,Math.min(y,a.clientHeight-50));
+        $('box').style.left=x+'px'; $('box').style.top=y+'px';
+        c.send({t:d.t});
+      });
+    });
+  }
+
+  function padMode(code){
+    $('pad').className='';
+    var peer=new Peer(), conn=null, ready=false;
+    if(code)$('in').value=code;
+    peer.on('open',function(){ready=true;say('Listo');if(code)join();});
+    peer.on('error',function(e){say('Error: '+e.type);});
+    function join(){
+      if(!ready)return;
+      if(conn)conn.close();
+      say('Conectando...');
+      var c=peer.connect(PREFIX+$('in').value);
+      conn=c;
+      c.on('open',function(){say('Conectado');send('ping');setTimeout(function(){path(c);},1000);});
+      c.on('data',function(d){$('rtt').textContent=Math.round(performance.now()-d.t)+' ms';});
+      c.on('close',function(){say('Desconectado');});
+    }
+    function send(dir){if(conn&&conn.open)conn.send({dir:dir,t:performance.now()});}
+    function path(c){
+      if(!c.peerConnection)return;
+      c.peerConnection.getStats().then(function(st){
+        st.forEach(function(r){
+          if(r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated){
+            var l=st.get(r.localCandidateId), q=st.get(r.remoteCandidateId);
+            if(!l||!q)return;
+            var relay=l.candidateType==='relay'||q.candidateType==='relay';
+            $('path').textContent=(relay?'Por relevo (TURN)':'Conexión directa')+' ['+l.candidateType+' / '+q.candidateType+']';
+          }
+        });
+      });
+    }
+    $('join').onclick=join;
+    var bs=document.querySelectorAll('[data-d]');
+    Array.prototype.forEach.call(bs,function(b){b.onclick=function(){send(b.getAttribute('data-d'));};});
+  }
+  window.onhashchange=function(){location.reload();};
+})();
+</script></body></html>
