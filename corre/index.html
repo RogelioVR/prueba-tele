@@ -63,43 +63,59 @@ function padMode(code){
 function screenMode(){
   $('screen').className='';
   var cv=$('cv'), g=cv.getContext('2d');
-  var AC=window.AudioContext||window.webkitAudioContext, ac=null;
+  function wav(notes){
+    var R=22050, d=[], i, j, ph=0;
+    for(i=0;i<notes.length;i++){
+      var n=notes[i], len=Math.floor(R*n[2]);
+      for(j=0;j<len;j++){
+        var k=j/len, f=n[0]*Math.pow(n[1]/n[0],k);
+        ph+=f/R;
+        d.push(Math.round(128+((ph%1)<0.5?60:-60)*(1-k*0.8)));
+      }
+    }
+    function num(v,b){var r='';for(var i=0;i<b;i++)r+=String.fromCharCode((v>>(8*i))&255);return r;}
+    var body='';for(i=0;i<d.length;i++)body+=String.fromCharCode(d[i]);
+    return 'data:audio/wav;base64,'+btoa('RIFF'+num(36+d.length,4)+'WAVEfmt '+num(16,4)+num(1,2)+num(1,2)+num(R,4)+num(R,4)+num(1,2)+num(8,2)+'data'+num(d.length,4)+body);
+  }
+  var SFX={
+    jump:[[300,700,0.15]],
+    start:[[520,520,0.08],[780,780,0.12]],
+    point:[[880,880,0.08],[1320,1320,0.15]],
+    dead:[[220,50,0.5]]
+  }, snd={};
+  for(var name in SFX){snd[name]=new Audio(wav(SFX[name]));snd[name].preload='auto';}
+  function soundMsg(t){$('sound').textContent=t;}
+  function play(name){
+    var a=snd[name];
+    try{
+      a.currentTime=0;
+      var p=a.play();
+      if(p&&p.then)p.then(function(){soundMsg('Sonido activado');},function(e){soundMsg('Sin sonido ('+e.name+'). Presiona OK aquí');});
+    }catch(e){soundMsg('Sin sonido ('+e.name+')');}
+  }
   function enableSound(){
-    if(!AC){$('sound').textContent='Esta tele no soporta sonido web';return;}
-    if(!ac)ac=new AC();
-    if(ac.resume)ac.resume();
-    $('sound').textContent='Sonido activado';
-    beep(660,0.1);
+    for(var n in snd){if(n!=='start'){snd[n].muted=true;var p=snd[n].play();if(p&&p.then)p.then(rewind(snd[n]),rewind(snd[n]));else rewind(snd[n])();}}
+    play('start');
   }
-  function beep(f,dur,type,slide,delay){
-    if(!ac)return;
-    var t=ac.currentTime+(delay||0), o=ac.createOscillator(), v=ac.createGain();
-    o.type=type||'square';
-    o.frequency.setValueAtTime(f,t);
-    if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+dur);
-    v.gain.setValueAtTime(0.15,t);
-    v.gain.exponentialRampToValueAtTime(0.001,t+dur);
-    o.connect(v);v.connect(ac.destination);
-    o.start(t);o.stop(t+dur);
-  }
+  function rewind(a){return function(){a.pause();a.currentTime=0;a.muted=false;};}
   $('sound').onclick=enableSound;
   $('sound').focus();
 
   var GROUND=250, state='wait', y, vy, ducking=false, obs, speed, score, best=0, next, t=0, last=0, conn=null;
   function reset(){y=0;vy=0;obs=[];speed=330;score=0;next=1.2;}
   reset();
-  function start(){reset();state='run';if(conn&&conn.open)conn.send({go:1});beep(520,0.08);beep(780,0.12,'square',0,0.09);}
+  function start(){reset();state='run';if(conn&&conn.open)conn.send({go:1});play('start');}
   function input(k){
     if(k==='duck'){ducking=true;if(y>0)vy=Math.min(vy,-500);return;}
     if(k==='stand'){ducking=false;return;}
     if(k!=='jump')return;
     if(state!=='run'){if(state==='wait'||t-input.dead>0.6)start();return;}
-    if(y===0){vy=720;beep(300,0.15,'square',700);}
+    if(y===0){vy=720;play('jump');}
   }
   function over(){
     state='over';input.dead=t;
     var s=Math.floor(score);if(s>best)best=s;
-    beep(220,0.5,'sawtooth',50);
+    play('dead');
     if(conn&&conn.open)conn.send({over:s});
   }
   function update(dt){
@@ -107,7 +123,7 @@ function screenMode(){
     if(state!=='run')return;
     var before=Math.floor(score/100);
     score+=dt*10;
-    if(Math.floor(score/100)>before){beep(880,0.08);beep(1320,0.15,'square',0,0.09);}
+    if(Math.floor(score/100)>before)play('point');
     speed=Math.min(700,speed+dt*7);
     if(y>0||vy>0){vy-=2000*dt;y+=vy*dt;if(y<=0){y=0;vy=0;}}
     next-=dt;
