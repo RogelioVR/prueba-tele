@@ -123,6 +123,9 @@ function screenMode(){
   function rewind(a){return function(){a.pause();a.currentTime=0;a.muted=false;};}
   $('sound').onclick=enableSound;
   var v=$('v'), full=$('full'), stream=null;
+  var out=document.createElement('canvas');out.width=1280;out.height=720;
+  var og=out.getContext('2d');
+  function mirror(){og.fillStyle='#1e1e2e';og.fillRect(0,0,1280,720);og.drawImage(cv,0,120,1280,480);}
   function isFull(){return !!(document.fullscreenElement||document.webkitFullscreenElement);}
   function stopVideo(){
     if(!stream)return;
@@ -134,11 +137,11 @@ function screenMode(){
     enableSound();
     if(isFull())return;
     var f=v.requestFullscreen||v.webkitRequestFullscreen;
-    if(!cv.captureStream||!f){say('Esta tele no soporta el modo video');return;}
+    if(!out.captureStream||!f){say('Esta tele no soporta el modo video');return;}
     try{
       stopVideo();
-      stream=cv.captureStream(60);
-      v.muted=true;v.srcObject=stream;
+      mirror();stream=out.captureStream(30);
+      v.loop=true;v.muted=true;v.srcObject=stream;
       var p=v.play();if(p&&p.then)p.then(null,videoFail);
       var q=f.call(v);if(q&&q.then)q.then(null,videoFail);
     }catch(e){videoFail(e);}
@@ -223,7 +226,7 @@ function screenMode(){
   var raf=window.requestAnimationFrame||function(f){setTimeout(function(){f(new Date().getTime());},16);};
   function loop(now){
     var dt=last?Math.min(0.05,(now-last)/1000):0;last=now;
-    update(dt);draw();raf(loop);
+    update(dt);draw();if(stream)mirror();raf(loop);
   }
   raf(loop);
 
