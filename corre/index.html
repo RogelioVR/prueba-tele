@@ -11,6 +11,9 @@ canvas{display:block;margin:0 auto;width:90%;max-width:1100px;background:#1e1e2e
 #qr{display:inline-block;background:#fff;padding:8px;vertical-align:middle;margin:0 16px}
 button{border:0;border-radius:16px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-size:1.6rem;padding:14px}
 #net{font-size:1.2rem;margin:6px}
+#v{position:absolute;left:-9999px;width:1px;height:1px;background:#000}
+#v:-webkit-full-screen{position:static;width:100%;height:100%}
+#v:fullscreen{position:static;width:100%;height:100%}
 #jump{display:block;width:92%;height:45vh;margin:10px auto;background:#4ade80;font-size:3rem}
 #duck{display:block;width:92%;height:20vh;margin:10px auto;background:#60a5fa;font-size:2rem}
 </style></head><body>
@@ -18,7 +21,9 @@ button{border:0;border-radius:16px;touch-action:none;-webkit-user-select:none;us
 <div id="screen" class="off">
   <canvas id="cv" width="800" height="300"></canvas>
   <div id="info"><span id="qr"></span><span>Código <span id="code"></span></span></div>
-  <button id="sound">Activar sonido (OK)</button>
+  <button id="full">Jugar sin protector de pantalla (OK)</button>
+  <button id="sound">Activar sonido</button>
+  <video id="v" muted playsinline></video>
 </div>
 <div id="pad" class="off">
   <h2 id="net">-- ms</h2>
@@ -117,7 +122,36 @@ function screenMode(){
   }
   function rewind(a){return function(){a.pause();a.currentTime=0;a.muted=false;};}
   $('sound').onclick=enableSound;
-  $('sound').focus();
+  var v=$('v'), full=$('full'), stream=null;
+  function isFull(){return !!(document.fullscreenElement||document.webkitFullscreenElement);}
+  function stopVideo(){
+    if(!stream)return;
+    stream.getTracks().forEach(function(k){k.stop();});
+    stream=null;v.pause();v.srcObject=null;
+  }
+  function videoFail(e){stopVideo();say('No se pudo usar el modo video'+(e&&e.name?' ('+e.name+')':''));}
+  function videoMode(){
+    enableSound();
+    if(isFull())return;
+    var f=v.requestFullscreen||v.webkitRequestFullscreen;
+    if(!cv.captureStream||!f){say('Esta tele no soporta el modo video');return;}
+    try{
+      stopVideo();
+      stream=cv.captureStream(60);
+      v.muted=true;v.srcObject=stream;
+      var p=v.play();if(p&&p.then)p.then(null,videoFail);
+      var q=f.call(v);if(q&&q.then)q.then(null,videoFail);
+    }catch(e){videoFail(e);}
+  }
+  function fullChange(){if(!isFull()){stopVideo();full.focus();}}
+  document.addEventListener('fullscreenchange',fullChange);
+  document.addEventListener('webkitfullscreenchange',fullChange);
+  full.onclick=videoMode;
+  full.focus();
+  document.addEventListener('keydown',function(e){
+    if(e.keyCode===37){e.preventDefault();full.focus();}
+    if(e.keyCode===39){e.preventDefault();$('sound').focus();}
+  });
 
   var GROUND=250, state='wait', y, vy, ducking=false, obs, speed, score, best=0, next, t=0, last=0, conn=null;
   function reset(){y=0;vy=0;obs=[];speed=330;score=0;next=1.2;}
@@ -183,6 +217,7 @@ function screenMode(){
     g.fillText('Puntos '+Math.floor(score)+'   Récord '+best,785,30);
     g.textAlign='center';
     if(state==='wait')g.fillText(conn?'Toca SALTAR en el celular':'Escanea el QR con tu celular',400,130);
+    if(!conn&&isFull())g.fillText('Presiona ATRÁS para ver el QR. Código '+$('code').textContent,400,170);
     if(state==='over')g.fillText('CHOCASTE. Toca SALTAR para reintentar',400,130);
   }
   var raf=window.requestAnimationFrame||function(f){setTimeout(function(){f(new Date().getTime());},16);};
